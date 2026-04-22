@@ -4781,7 +4781,31 @@ describe("repos tools", () => {
 
       const result = await handler(params);
 
-      expect(mockGitApi.createComment).toHaveBeenCalledWith({ content: "Reply content" }, "repo123", 456, 789, undefined);
+      expect(mockGitApi.createComment).toHaveBeenCalledWith({ content: "Reply content", parentCommentId: 1 }, "repo123", 456, 789, undefined);
+      expect(result.content[0].text).toBe("Comment successfully added to thread 789.");
+    });
+
+    it("should use the provided parentCommentId when replying to a specific comment in a thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.reply_to_comment);
+      if (!call) throw new Error("repo_reply_to_comment tool not registered");
+      const [, , , handler] = call;
+
+      const mockComment = { id: 790, content: "Nested reply" };
+      mockGitApi.createComment.mockResolvedValue(mockComment);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        threadId: 789,
+        content: "Nested reply",
+        parentCommentId: 3,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.createComment).toHaveBeenCalledWith({ content: "Nested reply", parentCommentId: 3 }, "repo123", 456, 789, undefined);
       expect(result.content[0].text).toBe("Comment successfully added to thread 789.");
     });
 
