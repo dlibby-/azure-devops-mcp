@@ -4762,14 +4762,19 @@ describe("repos tools", () => {
   });
 
   describe("repo_reply_to_comment", () => {
-    it("should reply to comment successfully", async () => {
+    it("should default parentCommentId to the most recent comment in the thread", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
 
       const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.reply_to_comment);
       if (!call) throw new Error("repo_reply_to_comment tool not registered");
       const [, , , handler] = call;
 
-      const mockComment = { id: 789, content: "Reply content" };
+      const mockComment = { id: 4, content: "Reply content" };
+      mockGitApi.getComments.mockResolvedValue([
+        { id: 1, content: "first" },
+        { id: 2, content: "second" },
+        { id: 3, content: "third" },
+      ]);
       mockGitApi.createComment.mockResolvedValue(mockComment);
 
       const params = {
@@ -4781,11 +4786,44 @@ describe("repos tools", () => {
 
       const result = await handler(params);
 
+      expect(mockGitApi.getComments).toHaveBeenCalledWith("repo123", 456, 789, undefined);
+      expect(mockGitApi.createComment).toHaveBeenCalledWith({ content: "Reply content", parentCommentId: 3 }, "repo123", 456, 789, undefined);
+      expect(result.content[0].text).toBe("Comment successfully added to thread 789.");
+    });
+
+    it("should fall back to parentCommentId 1 when the thread lookup returns no comments", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.reply_to_comment);
+      if (!call) throw new Error("repo_reply_to_comment tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.getComments.mockResolvedValue([]);
+      mockGitApi.createComment.mockResolvedValue({ id: 2, content: "Reply content" });
+
+      const result = await handler({ repositoryId: "repo123", pullRequestId: 456, threadId: 789, content: "Reply content" });
+
       expect(mockGitApi.createComment).toHaveBeenCalledWith({ content: "Reply content", parentCommentId: 1 }, "repo123", 456, 789, undefined);
       expect(result.content[0].text).toBe("Comment successfully added to thread 789.");
     });
 
-    it("should use the provided parentCommentId when replying to a specific comment in a thread", async () => {
+    it("should fall back to parentCommentId 1 when the thread lookup throws", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.reply_to_comment);
+      if (!call) throw new Error("repo_reply_to_comment tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.getComments.mockRejectedValue(new Error("transient failure"));
+      mockGitApi.createComment.mockResolvedValue({ id: 2, content: "Reply content" });
+
+      const result = await handler({ repositoryId: "repo123", pullRequestId: 456, threadId: 789, content: "Reply content" });
+
+      expect(mockGitApi.createComment).toHaveBeenCalledWith({ content: "Reply content", parentCommentId: 1 }, "repo123", 456, 789, undefined);
+      expect(result.content[0].text).toBe("Comment successfully added to thread 789.");
+    });
+
+    it("should use the provided parentCommentId without looking up the thread", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
 
       const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.reply_to_comment);
@@ -4805,6 +4843,7 @@ describe("repos tools", () => {
 
       const result = await handler(params);
 
+      expect(mockGitApi.getComments).not.toHaveBeenCalled();
       expect(mockGitApi.createComment).toHaveBeenCalledWith({ content: "Nested reply", parentCommentId: 3 }, "repo123", 456, 789, undefined);
       expect(result.content[0].text).toBe("Comment successfully added to thread 789.");
     });
@@ -4824,6 +4863,7 @@ describe("repos tools", () => {
         pullRequestId: 456,
         threadId: 789,
         content: "Reply content",
+        parentCommentId: 1,
         fullResponse: true,
       };
 
@@ -4846,6 +4886,7 @@ describe("repos tools", () => {
         pullRequestId: 456,
         threadId: 789,
         content: "Reply content",
+        parentCommentId: 1,
       };
 
       const result = await handler(params);

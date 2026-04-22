@@ -1468,7 +1468,7 @@ function configureRepoTools(server: McpServer, tokenProvider: () => Promise<stri
         .min(1)
         .optional()
         .describe(
-          "The ID of the comment within the thread that this reply is responding to. Defaults to 1 (the first comment in the thread). This must be set for the comment to be rendered as a threaded reply; otherwise it is stored as a sibling top-level comment and may not appear as a reply in review tools such as CodeFlow."
+          "The ID of the comment within the thread that this reply is responding to. If omitted, defaults to the most recent comment in the thread (matching the Azure DevOps web UI's reply behavior). This must be set to a valid (non-zero) comment id for the new comment to be rendered as a threaded reply; otherwise Azure DevOps stores it as a sibling top-level comment that review tools such as CodeFlow do not render as a reply."
         ),
       project: z.string().optional().describe("Project ID or project name. Required when repositoryId is a repository name instead of a GUID."),
       fullResponse: z.boolean().optional().default(false).describe("Return full comment JSON response instead of a simple confirmation message."),
@@ -1477,7 +1477,24 @@ function configureRepoTools(server: McpServer, tokenProvider: () => Promise<stri
       try {
         const connection = await connectionProvider();
         const gitApi = await connection.getGitApi();
-        const comment = await gitApi.createComment({ content, parentCommentId: parentCommentId ?? 1 }, repositoryId, pullRequestId, threadId, project);
+
+        let resolvedParentCommentId = parentCommentId;
+        if (resolvedParentCommentId === undefined) {
+          // Match the ADO web UI's behavior: a reply's parent is the most recent
+          // comment in the thread. This keeps the parent chain meaningful and
+          // ensures review tools such as CodeFlow render the new comment as a
+          // threaded reply. Fall back to 1 (the thread's root comment, always
+          // present) if the lookup fails or returns no comments.
+          try {
+            const existingComments = await gitApi.getComments(repositoryId, pullRequestId, threadId, project);
+            const latestId = existingComments?.reduce<number>((max, c) => (typeof c?.id === "number" && c.id > max ? c.id : max), 0);
+            resolvedParentCommentId = latestId && latestId > 0 ? latestId : 1;
+          } catch {
+            resolvedParentCommentId = 1;
+          }
+        }
+
+        const comment = await gitApi.createComment({ content, parentCommentId: resolvedParentCommentId }, repositoryId, pullRequestId, threadId, project);
 
         // Check if the comment was successfully created
         if (!comment) {
